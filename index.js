@@ -1,8 +1,9 @@
-
 import "dotenv/config";
 import * as oci from "oci-sdk";
 import cron from "node-cron";
 import nodemailer from "nodemailer";
+
+import express from "express";
 
 const env = process.env;
 
@@ -20,7 +21,7 @@ const required = [
   "SMTP_PORT",
   "SMTP_USER",
   "SMTP_PASS",
-  "NOTIFY_EMAIL"
+  "NOTIFY_EMAIL",
 ];
 
 const missing = required.filter((key) => !env[key]?.trim());
@@ -35,10 +36,9 @@ const config = {
   fingerprint: env.OCI_FINGERPRINT.trim(),
   region: env.OCI_REGION || "ap-mumbai-1",
 
-  privateKey: Buffer.from(
-    env.OCI_PRIVATE_KEY_B64.trim(),
-    "base64"
-  ).toString("utf8"),
+  privateKey: Buffer.from(env.OCI_PRIVATE_KEY_B64.trim(), "base64").toString(
+    "utf8",
+  ),
 
   passphrase: env.OCI_KEY_PASSPHRASE || null,
 
@@ -107,8 +107,8 @@ const transporter = nodemailer.createTransport({
   secure: Number(env.SMTP_PORT) === 465,
   auth: {
     user: env.SMTP_USER,
-    pass: env.SMTP_PASS
-  }
+    pass: env.SMTP_PASS,
+  },
 });
 
 async function sendEmail(subject, text) {
@@ -117,7 +117,7 @@ async function sendEmail(subject, text) {
       from: env.SMTP_FROM || env.SMTP_USER,
       to: env.NOTIFY_EMAIL,
       subject,
-      text
+      text,
     });
 
     log("Email notification sent.");
@@ -140,11 +140,11 @@ const provider = new oci.common.SimpleAuthenticationDetailsProvider(
   config.fingerprint,
   config.privateKey,
   config.passphrase,
-  region
+  region,
 );
 
 const computeClient = new oci.core.ComputeClient({
-  authenticationDetailsProvider: provider
+  authenticationDetailsProvider: provider,
 });
 
 // --------------------------------------------------
@@ -159,13 +159,14 @@ async function findExistingInstance() {
       compartmentId: config.compartmentId,
       availabilityDomain: config.availabilityDomain,
       page,
-      limit: 100
+      limit: 100,
     });
 
-    const existing = (response.items || []).find((instance) =>
-      instance.displayName === config.instanceName &&
-      instance.lifecycleState !== "TERMINATED" &&
-      instance.lifecycleState !== "TERMINATING"
+    const existing = (response.items || []).find(
+      (instance) =>
+        instance.displayName === config.instanceName &&
+        instance.lifecycleState !== "TERMINATED" &&
+        instance.lifecycleState !== "TERMINATING",
     );
 
     if (existing) {
@@ -191,26 +192,26 @@ async function createInstance() {
 
     shapeConfig: {
       ocpus: config.ocpus,
-      memoryInGBs: config.memoryInGBs
+      memoryInGBs: config.memoryInGBs,
     },
 
     sourceDetails: {
       sourceType: "image",
-      imageId: config.imageId
+      imageId: config.imageId,
     },
 
     createVnicDetails: {
       subnetId: config.subnetId,
-      assignPublicIp: true
+      assignPublicIp: true,
     },
 
     metadata: {
-      ssh_authorized_keys: config.sshPublicKey
-    }
+      ssh_authorized_keys: config.sshPublicKey,
+    },
   };
 
   const response = await computeClient.launchInstance({
-    launchInstanceDetails: launchDetails
+    launchInstanceDetails: launchDetails,
   });
 
   return response.instance;
@@ -226,7 +227,7 @@ function getErrorDetails(error) {
     error?.code,
     error?.statusCode,
     error?.opcRequestId,
-    error?.response?.status
+    error?.response?.status,
   ]
     .filter(Boolean)
     .join(" ")
@@ -265,6 +266,31 @@ let isRunning = false;
 let creationAccepted = false;
 let scheduler = null;
 
+
+const app = express();
+
+app.get("/", (req, res) => {
+  res.status(200).send("Oracle A1 Capacity Watcher is running.");
+});
+
+app.get("/health", (req, res) => {
+  res.status(200).json({
+    status: "ok",
+    service: "oracle-capacity-watcher",
+    region: config.region,
+    instance: config.instanceName,
+    demoMode: config.demoMode,
+    scheduler: scheduler ? "active" : "inactive",
+    timestamp: new Date().toISOString(),
+  });
+});
+
+const PORT = process.env.PORT || 10000;
+
+app.listen(PORT, "0.0.0.0", () => {
+  log(`Health server listening on port ${PORT}`);
+});
+
 // --------------------------------------------------
 // Main capacity check
 // --------------------------------------------------
@@ -288,8 +314,8 @@ async function main() {
 
     log(
       `Instance=${config.instanceName}; ` +
-      `Shape=${config.shape}; ` +
-      `AD=${config.availabilityDomain}`
+        `Shape=${config.shape}; ` +
+        `AD=${config.availabilityDomain}`,
     );
 
     // First check whether the instance already exists.
@@ -300,7 +326,7 @@ async function main() {
 
       log(
         `Instance already exists: ${existing.id} ` +
-        `(${existing.lifecycleState}).`
+          `(${existing.lifecycleState}).`,
       );
 
       await sendEmail(
@@ -314,8 +340,8 @@ async function main() {
           `State: ${existing.lifecycleState}`,
           `Region: ${config.region}`,
           "",
-          "The watcher will stop attempting further launches."
-        ].join("\n")
+          "The watcher will stop attempting further launches.",
+        ].join("\n"),
       );
 
       return;
@@ -347,12 +373,11 @@ async function main() {
         `Lifecycle state: ${instance.lifecycleState}`,
         "",
         "The request being accepted does not mean provisioning is complete.",
-        "Open Oracle Cloud Console to monitor the instance."
-      ].join("\n")
+        "Open Oracle Cloud Console to monitor the instance.",
+      ].join("\n"),
     );
 
     log("Watcher will not submit another launch request.");
-
   } catch (error) {
     if (isCapacityError(error)) {
       log("Oracle A1 capacity unavailable.");
@@ -365,8 +390,8 @@ async function main() {
       if (isPermanentError(error)) {
         log(
           "This looks like a configuration or permission error. " +
-          "The watcher will remain active and retry, but the problem " +
-          "should be corrected."
+            "The watcher will remain active and retry, but the problem " +
+            "should be corrected.",
         );
       } else {
         log("Temporary or unclassified error. Will retry next cycle.");
@@ -415,8 +440,8 @@ async function start() {
         `Shape: ${config.shape}`,
         "",
         "DEMO MODE is enabled.",
-        "No Oracle instance launch was attempted."
-      ].join("\n")
+        "No Oracle instance launch was attempted.",
+      ].join("\n"),
     );
 
     log("Demo test completed.");
@@ -424,12 +449,9 @@ async function start() {
   }
 
   // Normal mode: Start scheduler
-  scheduler = cron.schedule(
-    `*/${config.interval} * * * *`,
-    async () => {
-      await main();
-    }
-  );
+  scheduler = cron.schedule(`*/${config.interval} * * * *`, async () => {
+    await main();
+  });
 
   log("Scheduler active.");
 
