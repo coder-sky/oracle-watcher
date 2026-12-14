@@ -44,7 +44,7 @@ The worker checks immediately and then according to `CHECK_INTERVAL_MINUTES`.
   resource limits, region, and current Oracle terms. Verify in the console.
 - A successful launch API response means Oracle accepted the request; the
   instance may still be provisioning.
-- Keep your OCI API private key and Gmail App Password secret.
+- Keep your OCI API private key and Resend API key secret.
 - The worker must remain running. Render Background Worker plans may incur
   charges; check current Render pricing before deploying.
 

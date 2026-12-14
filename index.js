@@ -1,7 +1,7 @@
 import "dotenv/config";
 import * as oci from "oci-sdk";
 import cron from "node-cron";
-import nodemailer from "nodemailer";
+import { Resend } from "resend";
 
 import express from "express";
 
@@ -17,10 +17,7 @@ const required = [
   "OCI_SUBNET_OCID",
   "OCI_IMAGE_OCID",
   "OCI_SSH_PUBLIC_KEY",
-  "SMTP_HOST",
-  "SMTP_PORT",
-  "SMTP_USER",
-  "SMTP_PASS",
+  "RESEND_API_KEY",
   "NOTIFY_EMAIL",
 ];
 
@@ -98,29 +95,38 @@ function log(...args) {
 }
 
 // --------------------------------------------------
-// Email configuration
+// Email configuration (Resend)
 // --------------------------------------------------
 
-const transporter = nodemailer.createTransport({
-  host: env.SMTP_HOST,
-  // port: Number(env.SMTP_PORT),
-  // secure: Number(env.SMTP_PORT) === 465,
-  auth: {
-    user: env.SMTP_USER,
-    pass: env.SMTP_PASS,
-  },
-});
+const resend = new Resend(env.RESEND_API_KEY.trim());
+const resendFrom = (env.RESEND_FROM || "onboarding@resend.dev").trim();
+
+function textToHtml(text) {
+  const escaped = text
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
+  return `<pre style="font-family: sans-serif; white-space: pre-wrap;">${escaped}</pre>`;
+}
 
 async function sendEmail(subject, text) {
   try {
-    await transporter.sendMail({
-      from: env.SMTP_FROM || env.SMTP_USER,
-      to: env.NOTIFY_EMAIL,
+    const { data, error } = await resend.emails.send({
+      from: resendFrom,
+      to: env.NOTIFY_EMAIL.trim(),
       subject,
+      html: textToHtml(text),
       text,
     });
 
-    log("Email notification sent.");
+    if (error) {
+      log(
+        `Email notification failed: ${error.message || JSON.stringify(error)}`,
+      );
+      return false;
+    }
+
+    log(`Email notification sent${data?.id ? ` (id: ${data.id})` : ""}.`);
     return true;
   } catch (error) {
     log(`Email notification failed: ${error.message}`);
@@ -414,14 +420,7 @@ async function start() {
   log(`Instance: ${config.instanceName}`);
   log(`Demo mode: ${config.demoMode ? "ENABLED" : "DISABLED"}`);
 
-  // Verify SMTP first
-  try {
-    await transporter.verify();
-    log("SMTP connection verified.");
-  } catch (error) {
-    log(`SMTP verification failed: ${error.message}`);
-    throw error;
-  }
+  log(`Email notifications configured via Resend (from: ${resendFrom}).`);
 
   // DEMO MODE: Send test email and exit without OCI launch
   if (config.demoMode) {
@@ -432,7 +431,7 @@ async function start() {
       [
         "This is a test email from Oracle A1 Capacity Watcher.",
         "",
-        "SMTP connection and email delivery test.",
+        "Resend email delivery test.",
         "",
         `Date: ${new Date().toISOString()}`,
         `Region: ${config.region}`,
